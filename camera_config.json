@@ -1,8 +1,9 @@
 {
-  "model": "n",
+  "model": "yolov8n.pt",
   "confidence": 0.5,
   "iou": 0.45,
   "classes": [
+    0,
     1,
     2,
     3,
@@ -83,6 +84,7 @@
     78,
     79
   ],
-  "imgsz": 640,
-  "camera_id": 0
+  "imgsz": 512,
+  "camera_id": 0,
+  "heatmap": true
 }

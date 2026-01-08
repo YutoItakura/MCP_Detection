@@ -25,8 +25,7 @@ class DetectionServer:
     """物体検出サーバーの状態管理クラス"""
 
     def __init__(self):
-        self.model: Optional[YOLO] = None
-        self.model_size: str = "n"  # n, s, m, l, x
+        self.model: str = ""
         self.camera: Optional[cv2.VideoCapture] = None
         self.camera_id: int = 0
 
@@ -35,6 +34,7 @@ class DetectionServer:
         self.iou: float = 0.45
         self.classes: Optional[list[int]] = None  # None = 全クラス
         self.imgsz: int = 640
+        self.heatmap: bool = False
 
         # 最新の検出結果
         self.latest_result: Optional[dict] = None
@@ -64,11 +64,11 @@ class DetectionServer:
             self.iou = config.get("iou", self.iou)
             self.classes = config.get("classes", self.classes)
             self.imgsz = config.get("imgsz", self.imgsz)
-
+            self.heatmap = config.get("heatmap", self.heatmap)
             # モデル変更チェック
-            new_model_size = config.get("model", self.model_size)
-            if new_model_size != self.model_size:
-                self.model_size = new_model_size
+            new_model = config.get("model", self.model)
+            if new_model != self.model:
+                self.model = new_model
 
 
             self._last_config_time = mtime
@@ -78,11 +78,12 @@ class DetectionServer:
     def _update_config(self):
         """現在の設定をJSONファイルに保存"""
         config = {
-            "model": self.model_size,
+            "model": self.model,
             "confidence": self.confidence,
             "iou": self.iou,
             "classes": self.classes,
             "imgsz": self.imgsz,
+            "heatmap": self.heatmap,
             "camera_id": self.camera_id
         }
         try:
@@ -96,7 +97,7 @@ class DetectionServer:
         """検出可能なクラス名一覧を取得"""
         if self.model is None:
             try:
-                self.model = YOLO(f"yolov8{self.model_size}.pt")
+                self.model = YOLO(f"{self.model}")
             except Exception as e:
                 logger.error(f"Failed to load model for class names: {e}")
                 return {}
@@ -118,11 +119,12 @@ server = DetectionServer()
 @mcp.tool()
 def launch_realtime_display(
     camera_id: int = 0,
-    model_size: str = "n",
+    model: str = "yolov8n.pt",
     confidence: float = 0.25,
     iou: float = 0.45,
     imgsz: int = 640,
     classes: list[int] | None = None,
+    heatmap: bool = False,
 ) -> str:
     """
     リアルタイム物体検出ウィンドウを起動します。
@@ -148,10 +150,11 @@ def launch_realtime_display(
         sys.executable,
         script_path,
         "--camera", str(camera_id),
-        "--model", model_size,
+        "--model", model,
         "--conf", str(confidence),
         "--iou", str(iou),
         "--imgsz", str(imgsz),
+        "--heatmap", str(heatmap),
     ]
 
     if classes:
@@ -162,7 +165,7 @@ def launch_realtime_display(
         # サブプロセスとして起動（非ブロッキング）
         subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
         server.is_running = True
-        return f"リアルタイム検出ウィンドウを起動しました（カメラ: {camera_id}, モデル: yolov8{model_size}）\n'q' または ESC キーで終了できます。"
+        return f"リアルタイム検出ウィンドウを起動しました（カメラ: {camera_id}, モデル: {model}）\n'q' または ESC キーで終了できます。"
     except Exception as e:
         return json.dumps({"error": str(e)})
 
@@ -204,22 +207,22 @@ def set_iou(value: float) -> str:
 
 
 @mcp.tool()
-def set_model(size: str) -> str:
+def set_model(model: str) -> str:
     """
-    YOLOv8モデルサイズを変更します。
+    YOLOv8モデルを変更します。
 
     Args:
-        size: モデルサイズ（n=nano, s=small, m=medium, l=large, x=xlarge）
+        model: モデル名
 
     Returns:
         設定結果メッセージ
     """
-    valid_sizes = ["n", "s", "m", "l", "x"]
-    if size not in valid_sizes:
-        return f"エラー: 有効なサイズは {valid_sizes} です"
-    server.model_size = size
+    valid_models = ["yolov8n.pt", "yolov8n-pose.pt", "yolov8n-seg.pt"]
+    if model not in valid_models:
+        return f"エラー: 有効なモデルは {valid_models} です"
+    server.model = model
     server._update_config()
-    return f"モデルを yolov8{size} に変更しました"
+    return f"モデルを {model} に変更しました"
 
 
 @mcp.tool()
@@ -260,6 +263,20 @@ def set_imgsz(size: int) -> str:
     server._update_config()
     return f"入力画像サイズを {size} に設定しました"
 
+@mcp.tool()
+def set_heatmap(value: bool) -> str:
+    """
+    ヒートマップ表示を設定します。
+
+    Args:
+        value: ヒートマップ表示の有無
+
+    Returns:
+        設定結果メッセージ
+    """
+    server.heatmap = value
+    server._update_config()
+    return f"ヒートマップ表示を {value} に設定しました"
 
 @mcp.tool()
 def get_parameters() -> str:
@@ -270,15 +287,18 @@ def get_parameters() -> str:
         パラメータのJSON文字列
     """
     params = {
-        "model": f"yolov8{server.model_size}",
+        "model": server.model,
         "confidence": server.confidence,
         "iou": server.iou,
         "classes": server.classes,
         "imgsz": server.imgsz,
+        "heatmap": server.heatmap,
         "camera_id": server.camera_id,
         "is_running": server.is_running,
     }
     return json.dumps(params, ensure_ascii=False, indent=2)
+
+
 
 
 # ==================== Resources ====================
@@ -298,8 +318,7 @@ def get_available_classes() -> str:
 def get_status() -> str:
     """サーバーステータスを取得"""
     status = {
-        "model_loaded": server.model is not None,
-        "model_size": server.model_size,
+        "model": server.model,
         "camera_running": server.is_running,
         "camera_id": server.camera_id,
     }
